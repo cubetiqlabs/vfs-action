@@ -29,7 +29,7 @@ export interface FakeVFS {
   putRequests: number;
   // Consumed one per PUT, in order. 'store-then-524' keeps the object but answers with a gateway
   // timeout page, like an origin that finishes after Cloudflare gave up; '524' and '502' store nothing.
-  faults: Array<'store-then-524' | '524' | '522' | '502' | undefined>;
+  faults: Array<'store-then-524' | 'store-then-499' | '524' | '522' | '502' | '499' | undefined>;
   putDelayMs: number;
   concurrentPuts: number;
   maxConcurrentPuts: number;
@@ -79,6 +79,7 @@ export function createFakeVFS(): FakeVFS {
       async function handlePut(): Promise<Response> {
         const fault = fake.faults.shift();
         if (fault === '524' || fault === '522' || fault === '502') return gatewayPage(Number(fault));
+        if (fault === '499') return new Response(null, { status: 499, statusText: 'Client Closed Request' });
         if (fake.putDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, fake.putDelayMs));
         if (fake.failPutsAfter !== undefined && fake.puts >= fake.failPutsAfter) return json({ detail: 'storage unavailable' }, 503);
         if (fake.failNextPuts > 0) {
@@ -112,6 +113,7 @@ export function createFakeVFS(): FakeVFS {
         fake.puts++;
         fake.afterPut?.(file);
         if (fault === 'store-then-524') return gatewayPage(524);
+        if (fault === 'store-then-499') return new Response(null, { status: 499, statusText: 'Client Closed Request' });
         return json(view(file));
       }
 

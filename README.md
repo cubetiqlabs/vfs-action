@@ -26,7 +26,7 @@ jobs:
       - run: ./scripts/build.sh # produces next-build.tgz
       - name: Upload build artifact
         if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
-        uses: cubetiqlabs/vfs-action/upload@v0.2.2
+        uses: cubetiqlabs/vfs-action/upload@v0.2.3
         with:
           name: nextjs-build-tar
           path: next-build.tgz
@@ -38,7 +38,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download build artifact
-        uses: cubetiqlabs/vfs-action/download@v0.2.2
+        uses: cubetiqlabs/vfs-action/download@v0.2.3
         with:
           name: nextjs-build-tar
           path: .
@@ -102,7 +102,7 @@ Every part counts as a file against the bucket's file and storage quotas, and th
 With no `name`, `artifact-ids` or `pattern`, every artifact of the run is downloaded. The output `download-path` is the absolute destination. Cross-run downloads authenticate with the VFS API key, so no `github-token` is needed:
 
 ```yaml
-- uses: cubetiqlabs/vfs-action/download@v0.2.2
+- uses: cubetiqlabs/vfs-action/download@v0.2.3
   with:
     pattern: build-*
     merge-multiple: true

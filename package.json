@@ -1,6 +1,6 @@
 {
   "name": "@cubis/vfs-action",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "private": true,
   "description": "GitHub Actions for VFS Server: signed software releases and workflow artifacts",
   "scripts": {
@@ -11,14 +11,14 @@
   "dependencies": {
     "@actions/core": "^3.0.1",
     "@actions/glob": "^0.7.0",
-    "@cubis/vfsclient": "^0.0.3",
+    "@cubis/vfsclient": "file:../vfsclient",
     "minimatch": "^10.2.6",
-    "semver": "^7.8.5",
-    "tar": "^7.5.22",
+    "semver": "^7.8.6",
+    "tar": "^7.5.24",
     "yaml": "^2.9.1"
   },
   "devDependencies": {
-    "@types/node": "^26.6.5",
+    "@types/node": "^26.6.11",
     "@types/semver": "^7.8.0",
     "typescript": "^7.0.2"
   }

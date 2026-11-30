@@ -133,10 +133,12 @@ function statusOf(error: unknown): number {
 }
 
 // Worth sending again: the connection dropped, the server or a proxy in front of it was
-// overloaded, or the request timed out.
+// overloaded, or the request timed out. 499 is what nginx and Traefik answer when they saw the
+// connection close mid-request; it is a dropped connection, not a refusal. A deliberate abort of
+// our own is filtered out by the caller before this is asked.
 function isRetryable(error: unknown): boolean {
   const status = statusOf(error);
-  return status === 0 || status === 408 || status === 425 || status === 429 || status >= 500;
+  return status === 0 || status === 408 || status === 425 || status === 429 || status === 499 || status >= 500;
 }
 
 // How long to wait for a request whose answer never came, by what the failure says about whether
@@ -148,13 +150,13 @@ function recoveryWindow(error: unknown, full: number): number {
   const status = statusOf(error);
   if (status === 504 || status === 524) return full;
   if (status === 0) return error instanceof Error && /timed out/i.test(error.message) ? full : Math.min(full, SHORT_RECOVERY_MS);
-  if (status === 408 || status === 502 || status === 520) return Math.min(full, SHORT_RECOVERY_MS);
+  if (status === 408 || status === 499 || status === 502 || status === 520) return Math.min(full, SHORT_RECOVERY_MS);
   return 0;
 }
 
 function isGatewayTimeout(error: unknown): boolean {
   const status = statusOf(error);
-  return status === 0 || status === 408 || status === 504 || (status >= 522 && status <= 524);
+  return status === 0 || status === 408 || status === 499 || status === 504 || (status >= 522 && status <= 524);
 }
 
 function describe(error: unknown): string {

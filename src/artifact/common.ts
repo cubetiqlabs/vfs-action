@@ -262,6 +262,7 @@ export function describeFailure(status: number, message: string): string {
     408: 'request timeout',
     413: 'payload too large',
     429: 'too many requests',
+    499: 'the connection was closed before the upload finished',
     502: 'bad gateway',
     503: 'service unavailable',
     504: 'gateway timeout',

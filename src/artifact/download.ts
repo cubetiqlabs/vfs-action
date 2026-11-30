@@ -35,6 +35,7 @@ export interface DownloadResult {
 
 const MAX_ATTEMPTS = 3;
 const MAX_REDIRECTS = 5;
+const STALL_TIMEOUT_MS = 60_000;
 const CONCURRENCY = 3;
 
 function booleanInput(name: string): boolean {
@@ -54,13 +55,13 @@ function expandHome(target: string): string {
   return target;
 }
 
-async function openDownload(connection: Connection, fileId: string): Promise<Response> {
+async function openDownload(connection: Connection, fileId: string, signal?: AbortSignal): Promise<Response> {
   const origin = new URL(connection.endpoint).origin;
   let url = new URL(`${connection.endpoint}/v/${encodeURIComponent(connection.bucket)}/${encodeURIComponent(fileId)}`);
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     // The API key only ever goes to the VFS origin; a CDN redirect gets a plain request.
     const headers: Record<string, string> = url.origin === origin ? { 'x-api-key': connection.apiKey } : {};
-    const res = await fetch(url, { headers, redirect: 'manual' });
+    const res = await fetch(url, { headers, redirect: 'manual', signal });
     const location = res.headers.get('location');
     if (res.status >= 300 && res.status < 400 && location) {
       await res.body?.cancel();
@@ -107,13 +108,31 @@ function stripPartHeader(record: ArtifactRecord, part: ArtifactPart): Transform 
 // `archiveHash` is updated as the bytes pass through; the caller passes a copy so a failed
 // attempt leaves the running hash untouched.
 async function fetchPart(connection: Connection, record: ArtifactRecord, part: ArtifactPart, destination: string, archiveHash: Hash): Promise<number> {
-  const res = await openDownload(connection, part.id);
+  // A connection that stops delivering bytes must fail (and be retried) instead of hanging the job.
+  const controller = new AbortController();
+  let idle: ReturnType<typeof setTimeout> | undefined;
+  const armIdle = () => {
+    clearTimeout(idle);
+    idle = setTimeout(() => controller.abort(new Error(`No data received for ${STALL_TIMEOUT_MS / 1000}s`)), STALL_TIMEOUT_MS);
+  };
+  armIdle();
+  try {
+    return await fetchPartBody(connection, record, part, destination, archiveHash, controller.signal, armIdle);
+  } finally {
+    clearTimeout(idle);
+  }
+}
+
+async function fetchPartBody(connection: Connection, record: ArtifactRecord, part: ArtifactPart, destination: string, archiveHash: Hash, signal: AbortSignal, onActivity: () => void): Promise<number> {
+  const res = await openDownload(connection, part.id, signal);
   if (!res.body) throw new VFSError('The VFS server returned an empty response', { status: 0 });
+  onActivity();
   const partHash = createHash('sha256');
   let stored = 0;
   let payload = 0;
   const countStored = new Transform({
     transform(chunk: Buffer, _encoding, callback) {
+      onActivity();
       partHash.update(chunk);
       stored += chunk.length;
       callback(null, chunk);
@@ -129,7 +148,7 @@ async function fetchPart(connection: Connection, record: ArtifactRecord, part: A
   const stages: Array<NodeJS.ReadableStream | NodeJS.WritableStream> = [Readable.fromWeb(res.body as never), countStored];
   if (record.framed) stages.push(stripPartHeader(record, part));
   stages.push(countPayload, createWriteStream(destination, { flags: 'a' }));
-  await pipeline(stages as [NodeJS.ReadableStream, ...Array<NodeJS.ReadWriteStream>, NodeJS.WritableStream]);
+  await pipeline(stages as [NodeJS.ReadableStream, ...Array<NodeJS.ReadWriteStream>, NodeJS.WritableStream], { signal });
 
   const label = record.framed ? `part ${part.index}/${record.parts.length} of "${record.name}"` : `"${record.name}"`;
   if (stored !== part.size) throw new Error(`Downloaded ${stored} bytes for ${label} but expected ${part.size}`);

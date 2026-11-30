@@ -516,6 +516,23 @@ describe('fast and reliable part uploads', () => {
     expect(Buffer.compare(await restore('lost', 'out'), content)).toBe(0);
   });
 
+  it('retries a part the proxy answered with 499 and slows to one upload at a time', async () => {
+    vfs.faults = ['499'];
+    const content = randomBytes(60_000);
+    const uploaded = await send('closed', content, { recoveryWaitMs: 30 });
+    expect(vfs.putRequests).toBe(uploaded!.parts + 1);
+    expect(Buffer.compare(await restore('closed', 'out'), content)).toBe(0);
+  });
+
+  it('does not resend a part that was stored although the proxy answered 499', async () => {
+    vfs.faults = ['store-then-499'];
+    const content = randomBytes(60_000);
+    const uploaded = await send('closed-late', content);
+    expect(vfs.putRequests).toBe(uploaded!.parts);
+    expect(vfs.files).toHaveLength(uploaded!.parts);
+    expect(Buffer.compare(await restore('closed-late', 'out'), content)).toBe(0);
+  });
+
   it('resends at once when the origin was unreachable, since the request never arrived', async () => {
     vfs.faults = ['522'];
     const uploaded = await send('unreachable', randomBytes(30_000), { recoveryWaitMs: 60_000 });
