@@ -14,11 +14,24 @@ inputs:
     description: Base64url Ed25519 seed stored as a GitHub secret
     required: true
   bucket:
-    description: VFS bucket ID
-    required: true
+    description: VFS bucket ID (falls back to .vfs-key metadata, then default-bucket)
+    required: false
   app:
-    description: Application slug
-    required: true
+    description: Application slug (falls back to .vfs-key metadata, then default-app)
+    required: false
+  default-bucket:
+    description: Fallback VFS bucket ID when neither bucket input nor signing key JSON specifies one
+    required: false
+  default-app:
+    description: Fallback application slug when neither app input nor signing key JSON specifies one
+    required: false
+  app-name:
+    description: Human-readable application name used when auto-creating a missing application
+    required: false
+  auto-create:
+    description: Automatically create the software application with the signing key public key if not found (true/false)
+    required: false
+    default: 'false'
   channel:
     description: Update channel
     required: false
@@ -42,6 +55,10 @@ outputs:
     description: Published SemVer version
   release-id:
     description: Unique release identifier (bucket:app:version)
+  bucket:
+    description: Resolved VFS bucket ID
+  app:
+    description: Resolved application slug
 runs:
   using: node24
   main: dist/index.js

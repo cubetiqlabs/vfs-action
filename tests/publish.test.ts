@@ -135,4 +135,139 @@ describe('publish action', () => {
       await rm(workspace, { recursive: true, force: true });
     }
   });
+
+  it('resolves bucket and app from .vfs-key JSON when explicit inputs are omitted', async () => {
+    const workspace = await mkdtemp(path.join(os.tmpdir(), 'vfs-action-keytarget-test-'));
+    try {
+      await writeFile(path.join(workspace, 'edge.bin'), 'edge-bytes');
+      process.env.GITHUB_WORKSPACE = workspace;
+      process.env.INPUT_ENDPOINT = 'https://vfs.example.test';
+      process.env['INPUT_API-KEY'] = 'test-api-key';
+      process.env['INPUT_SIGNING-KEY'] = JSON.stringify({
+        vfs_key_version: 1,
+        bucket_id: 'releases',
+        app: 'vfs-edge',
+        signing_seed: 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8',
+      });
+      process.env['INPUT_DEFAULT-BUCKET'] = 'cli';
+      process.env['INPUT_DEFAULT-APP'] = 'fallback-app';
+      process.env.INPUT_CHANNEL = 'stable';
+      process.env.INPUT_VERSION = '0.3.1';
+      process.env.INPUT_FILES = 'edge.bin';
+
+      let seenManifestPath = '';
+      let publishedRelease = false;
+      globalThis.fetch = async (input, init) => {
+        const url = new URL(String(input));
+        const method = init?.method || 'GET';
+        if (url.pathname.endsWith('/manifest.json')) {
+          seenManifestPath = url.pathname;
+          return reply({
+            schema_version: 1,
+            application: { bucket_id: 'releases', app: 'vfs-edge', active_key_id: '56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c' },
+            channel: 'stable',
+            head: undefined,
+            latest_releases: [],
+            releases: [],
+          });
+        }
+        if (url.pathname.endsWith('/intents') && method === 'POST') return reply({ id: 'intent-key', version: '0.3.1', file_ids: [], state: 'open' }, 201);
+        if (url.pathname === '/api/upload/preflight') return reply({ allowed: true, bucket_id: 'releases', size: 10, max_upload_bytes: 0 });
+        if (url.pathname.startsWith('/api/upload/releases/') && method === 'PUT') return reply({ file_id: 'fid1', file_hash: 'a'.repeat(64), size: 10 });
+        if (url.pathname.endsWith('/assets') && method === 'PUT') return reply({ id: 'intent-key', version: '0.3.1', file_ids: ['fid1'], state: 'open' });
+        if (url.pathname.endsWith('/releases') && method === 'POST') { publishedRelease = true; return reply({}, 201); }
+        if (url.pathname.endsWith('/channels/stable') && method === 'PUT') return reply({});
+        throw new Error(`Unexpected ${method} ${url.pathname}`);
+      };
+
+      await publish();
+      expect(seenManifestPath).toBe('/api/software/releases/vfs-edge/manifest.json');
+      expect(publishedRelease).toBe(true);
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
+  });
+
+  it('auto-creates a missing application when auto-create is true', async () => {
+    const workspace = await mkdtemp(path.join(os.tmpdir(), 'vfs-action-autocreate-test-'));
+    try {
+      await writeFile(path.join(workspace, 'edge.bin'), 'edge-bytes');
+      process.env.GITHUB_WORKSPACE = workspace;
+      process.env.INPUT_ENDPOINT = 'https://vfs.example.test';
+      process.env['INPUT_API-KEY'] = 'test-api-key';
+      process.env['INPUT_SIGNING-KEY'] = 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8';
+      process.env.INPUT_BUCKET = 'cli';
+      process.env.INPUT_APP = 'vfs-edge';
+      process.env['INPUT_APP-NAME'] = 'VFS Edge';
+      process.env['INPUT_AUTO-CREATE'] = 'true';
+      process.env.INPUT_CHANNEL = 'stable';
+      process.env.INPUT_VERSION = '0.3.1';
+      process.env.INPUT_FILES = 'edge.bin';
+
+      let createdPayload: any = null;
+      let publishedRelease = false;
+      globalThis.fetch = async (input, init) => {
+        const url = new URL(String(input));
+        const method = init?.method || 'GET';
+        if (url.pathname.endsWith('/manifest.json')) {
+          if (!createdPayload) return reply({ detail: 'application not found' }, 404);
+          return reply({
+            schema_version: 1,
+            application: { bucket_id: 'cli', app: 'vfs-edge', active_key_id: '56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c' },
+            channel: 'stable',
+            head: undefined,
+            latest_releases: [],
+            releases: [],
+          });
+        }
+        if (url.pathname === '/api/software/apps' && method === 'POST') {
+          createdPayload = JSON.parse(String(init?.body));
+          return reply({ bucket_id: 'cli', app: 'vfs-edge', active_key_id: '56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c' }, 201);
+        }
+        if (url.pathname.endsWith('/intents') && method === 'POST') return reply({ id: 'intent-ac', version: '0.3.1', file_ids: [], state: 'open' }, 201);
+        if (url.pathname === '/api/upload/preflight') return reply({ allowed: true, bucket_id: 'cli', size: 10, max_upload_bytes: 0 });
+        if (url.pathname.startsWith('/api/upload/cli/') && method === 'PUT') return reply({ file_id: 'fid2', file_hash: 'b'.repeat(64), size: 10 });
+        if (url.pathname.endsWith('/assets') && method === 'PUT') return reply({ id: 'intent-ac', version: '0.3.1', file_ids: ['fid2'], state: 'open' });
+        if (url.pathname.endsWith('/releases') && method === 'POST') { publishedRelease = true; return reply({}, 201); }
+        if (url.pathname.endsWith('/channels/stable') && method === 'PUT') return reply({});
+        throw new Error(`Unexpected ${method} ${url.pathname}`);
+      };
+
+      await publish();
+      expect(createdPayload).toMatchObject({ bucket_id: 'cli', app: 'vfs-edge', name: 'VFS Edge' });
+      expect(createdPayload.public_key).toBeTruthy();
+      expect(publishedRelease).toBe(true);
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
+  });
+
+  it('gives an actionable error when app is missing and auto-create is false or forbidden', async () => {
+    const workspace = await mkdtemp(path.join(os.tmpdir(), 'vfs-action-missing-test-'));
+    try {
+      await writeFile(path.join(workspace, 'edge.bin'), 'edge-bytes');
+      process.env.GITHUB_WORKSPACE = workspace;
+      process.env.INPUT_ENDPOINT = 'https://vfs.example.test';
+      process.env['INPUT_API-KEY'] = 'test-api-key';
+      process.env['INPUT_SIGNING-KEY'] = 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8';
+      process.env.INPUT_BUCKET = 'cli';
+      process.env.INPUT_APP = 'vfs-edge';
+      process.env.INPUT_VERSION = '0.3.1';
+      process.env.INPUT_FILES = 'edge.bin';
+
+      globalThis.fetch = async (input, init) => {
+        const url = new URL(String(input));
+        if (url.pathname.endsWith('/manifest.json')) return reply({ detail: 'application not found' }, 404);
+        if (url.pathname === '/api/software/apps' && init?.method === 'POST') return reply({ detail: 'bucket write denied' }, 403);
+        throw new Error(`Unexpected ${init?.method || 'GET'} ${url.pathname}`);
+      };
+
+      await expect(publish()).rejects.toThrow(/cli\/vfs-edge.*VFS_SOFTWARE_BUCKET/i);
+
+      process.env['INPUT_AUTO-CREATE'] = 'true';
+      await expect(publish()).rejects.toThrow(/Failed to auto-create software application "cli\/vfs-edge".*write access/i);
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
+  });
 });

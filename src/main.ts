@@ -176,10 +176,15 @@ export async function publish(): Promise<void> {
   const seed = parsedKey.seed;
   core.setSecret(seed);
 
-  const bucket = required('bucket');
-  const app = required('app');
+  const bucket = core.getInput('bucket').trim() || parsedKey.bucketId?.trim() || core.getInput('default-bucket').trim();
+  const app = core.getInput('app').trim() || parsedKey.app?.trim() || core.getInput('default-app').trim();
+  const appName = core.getInput('app-name').trim() || app;
+  const autoCreate = core.getInput('auto-create').trim().toLowerCase() === 'true';
   const channel = core.getInput('channel').trim() || 'stable';
-  if (!slug(app) || !slug(channel)) {
+  if (!bucket) {
+    throw new Error('bucket is required (set bucket input, embed bucket_id in signing-key JSON, or set default-bucket)');
+  }
+  if (!app || !slug(app) || !slug(channel)) {
     throw new Error('Invalid application or channel slug');
   }
 
@@ -238,11 +243,44 @@ export async function publish(): Promise<void> {
     }
   }
 
-  const client = new VFSClient({ endpoint, apiKey, defaultBucket: bucket, timeout: 30_000 });
+  const client = new VFSClient({ endpoint, apiKey, defaultBucket: bucket, timeout: 120_000 });
   const keys = softwareKeyPairFromSeed(seed);
-  const before = await client.software.getManifest({ bucketId: bucket, app, channel, limit: 1 });
+  let before;
+  try {
+    before = await client.software.getManifest({ bucketId: bucket, app, channel, limit: 1 });
+  } catch (error) {
+    if (!(error instanceof VFSError) || error.status !== 404) {
+      throw error;
+    }
+    if (!autoCreate) {
+      throw new Error(
+        `Software application "${bucket}/${app}" was not found on ${endpoint}. ` +
+        `Create it in Console → Software releases, set VFS_SOFTWARE_BUCKET/VFS_SOFTWARE_APP, ` +
+        `paste the .vfs-key JSON into VFS_SIGNING_KEY, or enable auto-create: true.`
+      );
+    }
+    core.info(`Software application "${bucket}/${app}" not found; creating it with the signing key's public key...`);
+    try {
+      await client.software.createApplication({
+        bucket_id: bucket,
+        app,
+        name: appName,
+        public_key: keys.publicKey,
+      });
+    } catch (createErr) {
+      if (!(createErr instanceof VFSError) || createErr.status !== 409) {
+        const detail = createErr instanceof Error ? createErr.message : String(createErr);
+        throw new Error(
+          `Failed to auto-create software application "${bucket}/${app}" on ${endpoint}: ${detail}. ` +
+          `Verify VFS_API_KEY has write access to bucket "${bucket}", or set VFS_SOFTWARE_BUCKET/VFS_SOFTWARE_APP ` +
+          `to match the bucket where "${app}" is registered (or paste the .vfs-key JSON into VFS_SIGNING_KEY).`
+        );
+      }
+    }
+    before = await client.software.getManifest({ bucketId: bucket, app, channel, limit: 1 });
+  }
   if (before.application.active_key_id !== keys.keyId) {
-    throw new Error('Action signing key is not the active application key');
+    throw new Error(`Action signing key (${keys.keyId}) is not the active application key (${before.application.active_key_id}) for "${bucket}/${app}"`);
   }
 
   const intent = await client.software.beginPublish(bucket, app, version);
@@ -290,5 +328,7 @@ export async function publish(): Promise<void> {
   core.setOutput('manifest-url', manifestURL);
   core.setOutput('version', version);
   core.setOutput('release-id', `${bucket}:${app}:${version}`);
-  core.info(`Published ${app} ${version}: ${manifestURL}`);
+  core.setOutput('bucket', bucket);
+  core.setOutput('app', app);
+  core.info(`Published ${bucket}/${app} ${version}: ${manifestURL}`);
 }
